@@ -209,8 +209,8 @@ export function mountMap(root, ctx) {
   function folderStats(fid) {
     const ts = tasksOf(fid);
     const done = ts.filter((t) => t.done).length;
-    const assignees = [...new Set(ts.map((t) => t.assignee_id).filter(Boolean))].map(memberById).filter(Boolean);
-    return { total: ts.length, done, pct: ts.length ? Math.round((done / ts.length) * 100) : 0, assignees, unassigned: ts.filter((t) => !t.assignee_id && !t.done).length };
+    const assignees = [...new Set(ts.flatMap((t) => t.assignee_ids))].map(memberById).filter(Boolean);
+    return { total: ts.length, done, pct: ts.length ? Math.round((done / ts.length) * 100) : 0, assignees, unassigned: ts.filter((t) => !t.assignee_ids.length && !t.done).length };
   }
 
   function renderFolders() {
@@ -324,7 +324,7 @@ export function mountMap(root, ctx) {
   function focusMember(uid, pinned = false) {
     const m = memberById(uid);
     if (!m) return unfocus();
-    const mine = state.tasks.filter((t) => t.assignee_id === uid);
+    const mine = state.tasks.filter((t) => t.assignee_ids.includes(uid));
     const folders = new Set(mine.map((t) => t.folder_id));
     stage.classList.add('focusing');
     for (const [id, rec] of folderEls) {
@@ -358,7 +358,7 @@ export function mountMap(root, ctx) {
     if (!m) return;
     const i = state.members.indexOf(m);
     const p = memberPos(i, state.members.length);
-    const folders = new Set(state.tasks.filter((t) => t.assignee_id === uid).map((t) => t.folder_id));
+    const folders = new Set(state.tasks.filter((t) => t.assignee_ids.includes(uid)).map((t) => t.folder_id));
     for (const f of state.folders) {
       if (!folders.has(f.id)) continue;
       linksG.append(svg('path', { d: edgePath(p.x, p.y, f.x, f.y), class: 'link', style: `stroke:${m.color}` }));

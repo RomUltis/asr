@@ -187,6 +187,20 @@
 .wp-quick .input:first-child { flex: 1 1 100%; min-width: 0; }
 .wp-quick select { flex: 1; min-width: 0; }
 .wp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* Responsables (plusieurs possibles) */
+.wp-people { display: flex; flex-wrap: wrap; gap: 6px; }
+.wp-person {
+  --c: #6366f1;
+  display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 11px 0 5px;
+  border: 1.5px solid rgba(148, 163, 255, 0.22); border-radius: 99px; background: rgba(5, 8, 22, 0.5);
+  color: #94a3b8; font-size: 13px; font-weight: 600; transition: all 0.15s;
+}
+.wp-person:hover { border-color: var(--c); color: #e2e8f0; }
+.wp-person.on { border-color: var(--c); color: #fff; background: color-mix(in srgb, var(--c) 22%, rgba(5, 8, 22, 0.6)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 18%, transparent); }
+.wp-person .icon { color: var(--c); }
+.wp-person .avatar { border: 0; }
+.wp-item .avatar-stack .avatar { border-color: rgba(12, 16, 40, 0.9); }
 .web-panel .field-label { color: #94a3b8; font-size: 12px; }
 .web-panel .input { background-color: rgba(5, 8, 22, 0.6); border-color: rgba(148, 163, 255, 0.2); color: #e2e8f0; }
 .web-panel .input:hover { border-color: rgba(148, 163, 255, 0.35); }

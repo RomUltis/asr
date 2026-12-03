@@ -10,7 +10,7 @@
 //    roue exterieure "Ailleurs".
 // ---------------------------------------------------------------------------
 import { api } from '../api.js';
-import { h, mount, icon, toast, modal, avatar, confirmDialog, promptDialog, debounce, hasOpenModal, prefersReducedMotion } from '../ui.js';
+import { h, mount, icon, toast, modal, avatar, avatarStack, confirmDialog, promptDialog, debounce, hasOpenModal, prefersReducedMotion } from '../ui.js';
 
 export const KINDS = {
   besoin: { label: 'Besoin', color: '#a5b4fc', core: '#eef2ff', r: 12 },
@@ -330,7 +330,7 @@ export function createWeb({ host, mapId, store, getState, applyState, navigate }
         kind: n.kind,
         title: n.title,
         done: n.done,
-        assignee: n.assignee_id,
+        assignees: n.assignee_ids || [],
         color: k.color,
         core: k.core,
         r: depth === 0 ? 24 : Math.max(5.5, k.r * (1.2 - depth * 0.12)),
@@ -441,12 +441,12 @@ export function createWeb({ host, mapId, store, getState, applyState, navigate }
     }
 
     // 5. Membres : petite couronne au-dessus du centre, reliee a ce dont ils s'occupent
-    const involved = new Set(g.nodes.filter((n) => n.type === 'node' && n.assignee).map((n) => n.assignee));
+    const involved = new Set(g.nodes.filter((n) => n.type === 'node').flatMap((n) => n.assignees));
     const shown = focus == null ? s.members : s.members.filter((m) => involved.has(m.id));
     shown.forEach((m, i) => {
       const ang = (i / Math.max(1, shown.length)) * Math.PI * 2 + 0.4;
       const node = place('m' + m.id, { type: 'member', id: m.id, depth: 1, title: m.pseudo, color: m.color, core: m.color, r: 9, online: s.online.includes(m.id) }, Math.cos(ang) * 120, -170, Math.sin(ang) * 120, 'root');
-      for (const n of g.nodes) if (n.type === 'node' && n.assignee === m.id) g.edges.push({ a: node, b: n, type: 'member' });
+      for (const n of g.nodes) if (n.type === 'node' && n.assignees.includes(m.id)) g.edges.push({ a: node, b: n, type: 'member' });
     });
 
     graph = g;
@@ -954,9 +954,9 @@ export function createWeb({ host, mapId, store, getState, applyState, navigate }
     const n = key && graph.byKey.get(key);
     if (!n) return tip.classList.remove('show');
     const kind = n.type === 'root' ? 'Projet' : n.type === 'member' ? 'Membre' : (KINDS[n.kind] || KINDS.besoin).label;
-    const resp = n.assignee && member(n.assignee);
+    const resp = n.type === 'node' ? (n.assignees || []).map(member).filter(Boolean) : [];
     const parent = n.type === 'node' && n.parent != null ? nodeById(n.parent) : null;
-    const owned = n.type === 'member' ? S().nodes.filter((x) => x.assignee_id === n.id) : [];
+    const owned = n.type === 'member' ? S().nodes.filter((x) => x.assignee_ids.includes(n.id)) : [];
     const links = n.type === 'node' ? S().links.filter((l) => l.source_id === n.id || l.target_id === n.id).length : 0;
     mount(
       tip,
@@ -966,7 +966,7 @@ export function createWeb({ host, mapId, store, getState, applyState, navigate }
       n.type === 'node' && h('span', 'Dépend de : ', parent ? parent.title : S().map.name),
       n.type === 'node' && n.inside > 0 && h('span', `${n.insideDone}/${n.inside} en place juste en dessous`),
       links > 0 && h('span', `Relié à ${plural(links, 'autre élément')}`),
-      resp && h('span', 'Responsable : ', resp.pseudo),
+      resp.length > 0 && h('span', resp.length > 1 ? 'Responsables : ' : 'Responsable : ', resp.map((m) => m.pseudo).join(', ')),
       n.type === 'member' && h('span', owned.length ? `S’occupe de ${plural(owned.length, 'élément')}` : 'Aucun élément assigné'),
       n.type === 'node' && n.depth > 0 && h('em', n.ghost ? 'Autre branche · clique pour y aller' : 'Clique pour plonger dedans')
     );
@@ -1087,7 +1087,7 @@ export function createWeb({ host, mapId, store, getState, applyState, navigate }
     const item = (n) => {
       const k = KINDS[n.kind] || KINDS.besoin;
       const pr = progressOf(n.id, kids);
-      const resp = n.assignee_id && member(n.assignee_id);
+      const resp = n.assignee_ids.map(member).filter(Boolean);
       return h(
         'div.wp-item',
         {
@@ -1103,7 +1103,7 @@ export function createWeb({ host, mapId, store, getState, applyState, navigate }
           h('span.wp-item-title', n.title),
           pr.total > 0 && h('small', `${pr.done}/${pr.total}`)
         ),
-        resp && avatar(resp, { size: 22 })
+        resp.length > 0 && avatarStack(resp, { max: 3, size: 22 })
       );
     };
 
@@ -1163,11 +1163,30 @@ export function createWeb({ host, mapId, store, getState, applyState, navigate }
     desc.value = f.description || '';
     desc.addEventListener('change', () => patch(f.id, { description: desc.value }));
 
+    // Responsables : on clique sur chaque personne (plusieurs possibles), enregistre aussitot
     const resp = h(
-      'select.input.input-sm',
-      { onchange: (e) => patch(f.id, { assignee_id: e.target.value ? Number(e.target.value) : null }) },
-      h('option', { value: '' }, 'Personne'),
-      s.members.map((m) => h('option', { value: m.id, selected: m.id === f.assignee_id }, m.pseudo + (m.id === store.user.id ? ' (toi)' : '')))
+      'div.wp-people',
+      { role: 'group', 'aria-label': 'Responsables' },
+      s.members.map((m) => {
+        const on = f.assignee_ids.includes(m.id);
+        return h(
+          'button.wp-person',
+          {
+            type: 'button',
+            class: on ? 'on' : '',
+            'aria-pressed': String(on),
+            style: { '--c': m.color },
+            title: on ? `Retirer ${m.pseudo}` : `Ajouter ${m.pseudo}`,
+            onclick: () => {
+              const next = on ? f.assignee_ids.filter((x) => x !== m.id) : [...f.assignee_ids, m.id];
+              patch(f.id, { assignee_ids: s.members.filter((x) => next.includes(x.id)).map((x) => x.id) });
+            },
+          },
+          avatar(m, { size: 22, title: false }),
+          h('span', m.pseudo + (m.id === store.user.id ? ' (toi)' : '')),
+          on && icon('check', 13)
+        );
+      })
     );
     const kindSel = kindSelect(f.kind);
     kindSel.addEventListener('change', () => patch(f.id, { kind: kindSel.value }));
@@ -1217,7 +1236,8 @@ export function createWeb({ host, mapId, store, getState, applyState, navigate }
         h('span.switch-ui'),
         h('span', f.kind === 'besoin' ? 'Besoin validé' : f.kind === 'contrainte' ? 'Contrainte respectée' : 'En place')
       ),
-      h('div.wp-grid', h('label.field', h('span.field-label', 'Type'), kindSel), h('label.field', h('span.field-label', 'Responsable'), resp)),
+      h('label.field', h('span.field-label', 'Type'), kindSel),
+      h('div.field', h('span.field-label', f.assignee_ids.length > 1 ? `Responsables · ${f.assignee_ids.length} personnes` : 'Responsables (une ou plusieurs personnes)'), resp),
       h('label.field', h('span.field-label', 'Dépend de (choisit sa roue)'), parentSel),
       h('label.field', h('span.field-label', 'Description'), desc),
       h('h4', listTitle),
@@ -1309,6 +1329,33 @@ export function createWeb({ host, mapId, store, getState, applyState, navigate }
     renderKind();
 
     const parentSel = h('select.input', dependencyOptions(parentId));
+
+    // Responsables (facultatif, plusieurs possibles)
+    const chosen = new Set();
+    const people = h('div.people-picker', { role: 'group', 'aria-label': 'Responsables' });
+    const renderPeople = () =>
+      mount(
+        people,
+        s.members.map((m) =>
+          h(
+            'button.person-opt',
+            {
+              type: 'button',
+              class: chosen.has(m.id) ? 'on' : '',
+              'aria-pressed': String(chosen.has(m.id)),
+              style: { '--c': m.color },
+              onclick: () => {
+                chosen.has(m.id) ? chosen.delete(m.id) : chosen.add(m.id);
+                renderPeople();
+              },
+            },
+            avatar(m, { size: 22, title: false }),
+            h('span', m.pseudo + (m.id === store.user.id ? ' (toi)' : '')),
+            chosen.has(m.id) && icon('check', 14)
+          )
+        )
+      );
+    renderPeople();
     const where = h('div.dep-where');
     const renderWhere = () => {
       const p = parentId != null ? nodeById(parentId) : null;
@@ -1364,7 +1411,13 @@ export function createWeb({ host, mapId, store, getState, applyState, navigate }
           e.preventDefault();
           if (!title.value.trim()) return title.focus();
           try {
-            const r = await api.post(`/api/maps/${mapId}/nodes`, { title: title.value.trim(), kind, parent_id: parentId, link_ids: [...picked] });
+            const r = await api.post(`/api/maps/${mapId}/nodes`, {
+              title: title.value.trim(),
+              kind,
+              parent_id: parentId,
+              link_ids: [...picked],
+              assignee_ids: s.members.filter((m) => chosen.has(m.id)).map((m) => m.id),
+            });
             applyState(r.state);
             m.close();
             toast(picked.size ? `Ajouté et relié à ${plural(picked.size, 'élément')}` : 'Élément ajouté', 'ok');
@@ -1376,6 +1429,7 @@ export function createWeb({ host, mapId, store, getState, applyState, navigate }
       h('label.field', h('span.field-label', 'Titre'), title),
       h('div.field', h('span.field-label', 'Type'), h('div.kind-picker', kindBtns)),
       h('label.field', h('span.field-label', 'Dépend de'), parentSel, where),
+      h('div.field', h('span.field-label', 'Responsables (facultatif, une ou plusieurs personnes)'), people),
       s.nodes.length > 0 &&
         h(
           'details.dep-more',

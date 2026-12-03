@@ -99,6 +99,17 @@ CREATE TABLE IF NOT EXISTS tasks (
   CONSTRAINT fk_tasks_creator FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Responsables d'une tache (une tache peut etre confiee a plusieurs personnes).
+-- Remplace l'ancienne colonne tasks.assignee_id, conservee mais plus utilisee.
+CREATE TABLE IF NOT EXISTS task_assignees (
+  task_id INT UNSIGNED NOT NULL,
+  user_id INT UNSIGNED NOT NULL,
+  PRIMARY KEY (task_id, user_id),
+  KEY idx_task_assignees_user (user_id),
+  CONSTRAINT fk_ta_task FOREIGN KEY (task_id) REFERENCES tasks (id) ON DELETE CASCADE,
+  CONSTRAINT fk_ta_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Toile des besoins : besoins, elements a mettre en place, contraintes
 CREATE TABLE IF NOT EXISTS nodes (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -132,4 +143,15 @@ CREATE TABLE IF NOT EXISTS node_links (
   CONSTRAINT fk_links_map FOREIGN KEY (map_id) REFERENCES maps (id) ON DELETE CASCADE,
   CONSTRAINT fk_links_source FOREIGN KEY (source_id) REFERENCES nodes (id) ON DELETE CASCADE,
   CONSTRAINT fk_links_target FOREIGN KEY (target_id) REFERENCES nodes (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Responsables d'un element de la toile (plusieurs possibles).
+-- Remplace l'ancienne colonne nodes.assignee_id, conservee mais plus utilisee.
+CREATE TABLE IF NOT EXISTS node_assignees (
+  node_id INT UNSIGNED NOT NULL,
+  user_id INT UNSIGNED NOT NULL,
+  PRIMARY KEY (node_id, user_id),
+  KEY idx_node_assignees_user (user_id),
+  CONSTRAINT fk_na_node FOREIGN KEY (node_id) REFERENCES nodes (id) ON DELETE CASCADE,
+  CONSTRAINT fk_na_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

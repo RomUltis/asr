@@ -5,7 +5,7 @@
 // ---------------------------------------------------------------------------
 import { api } from '../api.js';
 import {
-  h, mount, icon, svg, toast, menu, modal, avatar, confirmDialog, promptDialog, colorPicker,
+  h, mount, icon, svg, toast, menu, modal, avatar, avatarStack, confirmDialog, promptDialog, colorPicker,
   timeAgo, formatDue, isOverdue, hasOpenModal, prefersReducedMotion, confetti, closeMenu,
 } from '../ui.js';
 
@@ -276,6 +276,7 @@ export function createBoard(opts) {
     if (!entering) for (const [id, el] of cardEls) if (el.isConnected) before.set(id, el.getBoundingClientRect());
 
     const cols = columns();
+    const seenCards = new Set();
     const keep = new Set(cols.map((c) => c.key));
     for (const k of colEls.keys()) if (!keep.has(k)) colEls.delete(k);
 
@@ -286,7 +287,8 @@ export function createBoard(opts) {
         colEls.set(c.key, rec);
         if (entering) rec.el.style.animationDelay = 60 + ci * 70 + 'ms';
       }
-      const list = sortTasks(all.filter((t) => (t.assignee_id ?? null) === c.uid));
+      // Une tache partagee apparait dans la colonne de chacun de ses responsables
+      const list = sortTasks(all.filter((t) => (c.uid == null ? !t.assignee_ids.length : t.assignee_ids.includes(c.uid))));
       const visible = hideDone ? list.filter((t) => !t.done) : list;
       const cdone = list.filter((t) => t.done).length;
 
@@ -303,13 +305,15 @@ export function createBoard(opts) {
       rec.el.style.setProperty('--uc', c.user?.color || '#94a3b8');
 
       const cardNodes = visible.map((t) => {
-        let el = cardEls.get(t.id);
+        const key = `${t.id}:${c.key}`; // une carte par (tache, colonne)
+        seenCards.add(key);
+        let el = cardEls.get(key);
         if (!el) {
-          el = h('article.tcard', { dataset: { id: t.id }, tabIndex: 0 });
-          cardEls.set(t.id, el);
+          el = h('article.tcard', { dataset: { id: t.id, uid: c.uid ?? '' }, tabIndex: 0 });
+          cardEls.set(key, el);
           if (!entering) el.classList.add('enter');
         }
-        fillCard(el, t);
+        fillCard(el, t, c.uid);
         return el;
       });
       const current = [...rec.list.querySelectorAll(':scope > .tcard')];
@@ -317,7 +321,7 @@ export function createBoard(opts) {
         rec.list.replaceChildren(...cardNodes, rec.empty);
       }
       const hiddenCount = list.length - visible.length;
-      rec.empty.textContent = hiddenCount ? `${hiddenCount} terminée${hiddenCount > 1 ? 's' : ''} masquée${hiddenCount > 1 ? 's' : ''}` : c.user ? 'Glisse une tâche ici' : 'Ajoute ce qu’il y a à faire';
+      rec.empty.textContent = hiddenCount ? `${hiddenCount} terminée${hiddenCount > 1 ? 's' : ''} masquée${hiddenCount > 1 ? 's' : ''}` : c.user ? 'Glisse une tâche ici (Ctrl : la partager)' : 'Ajoute ce qu’il y a à faire';
       rec.empty.classList.toggle('muted', !!hiddenCount);
       return rec.el;
     });
@@ -326,9 +330,8 @@ export function createBoard(opts) {
     if (existing.length !== colNodes.length || existing.some((n, i) => n !== colNodes[i])) parts.cols.replaceChildren(...colNodes);
     if (entering) for (const n of colNodes) n.classList.add('col-enter');
 
-    // Nettoyage des cartes disparues
-    const ids = new Set(all.map((t) => t.id));
-    for (const id of [...cardEls.keys()]) if (!ids.has(id)) cardEls.delete(id);
+    // Nettoyage des cartes disparues (tache supprimee, ou retiree de cette colonne)
+    for (const key of [...cardEls.keys()]) if (!seenCards.has(key)) cardEls.delete(key);
 
     // FLIP : animation des cartes qui ont bouge
     if (!prefersReducedMotion()) {
@@ -364,9 +367,10 @@ export function createBoard(opts) {
     return { el, head, bar, list, empty, add };
   }
 
-  function fillCard(el, t) {
+  function fillCard(el, t, colUid = null) {
     el.classList.toggle('done', t.done);
     el.classList.toggle('overdue', !t.done && isOverdue(t.due_date));
+    el.classList.toggle('shared', t.assignee_ids.length > 1);
     const check = h(
       'button.tcheck',
       {
@@ -382,6 +386,18 @@ export function createBoard(opts) {
     const meta = [];
     if (t.due_date) meta.push(h('span.tchip.due', icon('calendar', 12), formatDue(t.due_date)));
     if (t.description) meta.push(h('span.tchip', icon('text', 12)));
+    // Tache partagee : on montre avec qui (les autres responsables que celui de la colonne)
+    if (t.assignee_ids.length > 1) {
+      const others = t.assignee_ids.filter((id) => id !== colUid).map(member).filter(Boolean);
+      meta.push(
+        h(
+          'span.tchip.tshared',
+          { title: 'Partagée avec ' + others.map((m) => m.pseudo).join(', ') },
+          icon('users', 12),
+          avatarStack(others, { max: 3, size: 16 })
+        )
+      );
+    }
     el.replaceChildren(
       check,
       h('div.tmain', h('p.ttitle', t.title), t.description && h('p.tdesc', t.description), meta.length > 0 && h('div.tmeta', meta))
@@ -400,7 +416,7 @@ export function createBoard(opts) {
       if (!title) return ta.focus();
       ta.disabled = true;
       try {
-        const r = await api.post(`/api/folders/${fid}/tasks`, { title, assignee_id: uid });
+        const r = await api.post(`/api/folders/${fid}/tasks`, { title, assignee_ids: uid ? [uid] : [] });
         applyState(r.state);
         ta.value = '';
       } catch (e) {
@@ -473,11 +489,35 @@ export function createBoard(opts) {
     const t = state().tasks.find((x) => x.id === id);
     if (!t) return;
     const title = h('input.input.input-lg', { value: t.title, maxLength: 140, required: true });
-    const assignee = h(
-      'select.input',
-      h('option', { value: '' }, '— À répartir —'),
-      state().members.map((m) => h('option', { value: m.id, selected: m.id === t.assignee_id }, m.pseudo + (m.id === store.user.id ? ' (toi)' : '')))
-    );
+    // Responsables : on coche une ou plusieurs personnes (aucune = « À répartir »)
+    const chosen = new Set(t.assignee_ids);
+    const people = h('div.people-picker', { role: 'group', 'aria-label': 'Responsables' });
+    const peopleHint = h('small.field-hint');
+    const renderPeople = () => {
+      mount(
+        people,
+        state().members.map((m) =>
+          h(
+            'button.person-opt',
+            {
+              type: 'button',
+              class: chosen.has(m.id) ? 'on' : '',
+              'aria-pressed': String(chosen.has(m.id)),
+              style: { '--c': m.color },
+              onclick: () => {
+                chosen.has(m.id) ? chosen.delete(m.id) : chosen.add(m.id);
+                renderPeople();
+              },
+            },
+            avatar(m, { size: 24, title: false }),
+            h('span', m.pseudo + (m.id === store.user.id ? ' (toi)' : '')),
+            chosen.has(m.id) && icon('check', 14)
+          )
+        )
+      );
+      peopleHint.textContent = chosen.size === 0 ? 'Personne : la tâche reste dans « À répartir »' : chosen.size === 1 ? 'Une personne' : `Partagée entre ${chosen.size} personnes : elle apparaît dans la colonne de chacune`;
+    };
+    renderPeople();
     const due = h('input.input', { type: 'date', value: t.due_date || '' });
     const desc = h('textarea.input', { rows: 5, placeholder: 'Détails, liens, remarques…', maxLength: 4000 });
     desc.value = t.description || '';
@@ -493,7 +533,7 @@ export function createBoard(opts) {
           try {
             const r = await api.patch(`/api/tasks/${t.id}`, {
               title: title.value.trim(),
-              assignee_id: assignee.value ? Number(assignee.value) : null,
+              assignee_ids: state().members.filter((m) => chosen.has(m.id)).map((m) => m.id),
               due_date: due.value || null,
               description: desc.value,
               done: doneBox.checked,
@@ -506,7 +546,8 @@ export function createBoard(opts) {
         },
       },
       h('label.field', h('span.field-label', 'Titre'), title),
-      h('div.row-2', h('label.field', h('span.field-label', 'Responsable'), assignee), h('label.field', h('span.field-label', 'Échéance'), due)),
+      h('div.field', h('span.field-label', 'Responsables (une ou plusieurs personnes)'), people, peopleHint),
+      h('label.field', h('span.field-label', 'Échéance'), due),
       h('label.field', h('span.field-label', 'Description'), desc),
       h('label.switch', doneBox, h('span.switch-ui'), h('span', 'Tâche terminée')),
       h('small.task-meta', `Créée ${creator ? `par ${creator.pseudo} ` : ''}${timeAgo(t.created_at)}${t.done && t.done_at ? ` · terminée ${timeAgo(t.done_at)}` : ''}`)
@@ -601,6 +642,9 @@ export function createBoard(opts) {
       if (ev.pointerId !== start.pointerId) return;
       if (drag) {
         ev.preventDefault();
+        // Ctrl / Alt pendant le glisser : on AJOUTE la personne au lieu de deplacer
+        drag.copy = ev.ctrlKey || ev.altKey;
+        drag.ghost.classList.toggle('copy', drag.copy);
         moveDrag(ev.clientX, ev.clientY);
         return;
       }
@@ -638,7 +682,8 @@ export function createBoard(opts) {
     Object.assign(ghost.style, { width: r.width + 'px', left: r.left + 'px', top: r.top + 'px' });
     document.body.append(ghost);
     card.classList.add('placeholder');
-    drag = { id: start.id, card, ghost, offX: start.x - r.left, offY: start.y - r.top, x, y, scroll: 0, origin: { parent: card.parentElement, next: card.nextElementSibling } };
+    const fromUid = card.dataset.uid ? Number(card.dataset.uid) : null;
+    drag = { id: start.id, fromUid, copy: false, card, ghost, offX: start.x - r.left, offY: start.y - r.top, x, y, scroll: 0, origin: { parent: card.parentElement, next: card.nextElementSibling } };
     document.body.classList.add('dragging-task');
     moveDrag(x, y);
     autoScroll();
@@ -710,23 +755,37 @@ export function createBoard(opts) {
     else if (next !== undefined) position = next - 1;
     else position = t.position;
 
-    const changed = uid !== (t.assignee_id ?? null) || position !== t.position;
+    // Nouveaux responsables : on retire celui de la colonne de depart (sauf Ctrl = ajout)
+    // et on ajoute celui de la colonne d'arrivee
+    const set = new Set(t.assignee_ids);
+    let message = null;
+    if (uid !== d.fromUid) {
+      if (!d.copy && d.fromUid != null) set.delete(d.fromUid);
+      if (uid != null) set.add(uid);
+      const to = uid != null && member(uid);
+      const from = d.fromUid != null && member(d.fromUid);
+      if (to && d.copy) message = `${to.pseudo} ajouté à la tâche`;
+      else if (to && set.size > 1) message = `${to.pseudo} rejoint la tâche`;
+      else if (to && to.id !== store.user.id) message = `Tâche confiée à ${to.pseudo}`;
+      else if (!to && from) message = set.size ? `${from.pseudo} retiré de la tâche` : 'Tâche remise dans « À répartir »';
+    }
+    const ids = state().members.filter((m) => set.has(m.id)).map((m) => m.id);
+    const sameAssignees = ids.length === t.assignee_ids.length && ids.every((x) => t.assignee_ids.includes(x));
+
+    const changed = !sameAssignees || position !== t.position;
     if (!changed) {
       if (pendingRender) { pendingRender = false; render(); }
       return;
     }
     // Mise a jour optimiste locale puis serveur
-    t.assignee_id = uid;
+    t.assignee_ids = ids;
     t.position = position;
     pendingRender = false;
     render();
     try {
-      const res = await api.patch(`/api/tasks/${t.id}`, { assignee_id: uid, position });
+      const res = await api.patch(`/api/tasks/${t.id}`, sameAssignees ? { position } : { assignee_ids: ids, position });
       applyState(res.state);
-      if (uid && uid !== store.user.id) {
-        const m = member(uid);
-        if (m) toast(`Tâche confiée à ${m.pseudo}`, 'ok', { duration: 2200 });
-      }
+      if (message) toast(message, 'ok', { duration: 2200 });
     } catch (e) {
       toast(e.message, 'err');
       const r2 = await api.get(`/api/maps/${mapId}`).catch(() => null);
